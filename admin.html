@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Administración · Posada 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap" id="loginView">
+  <header class="hero"><h1>Administración</h1><p>Solo el organizador puede ver los registros.</p></header>
+  <form id="loginForm" class="card">
+    <label for="pw">Contraseña</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <div id="loginErr" class="error" role="alert" hidden></div>
+    <button class="btn" type="submit">Entrar</button>
+  </form>
+</main>
+
+<main class="wrap wide" id="appView" hidden>
+  <div class="top">
+    <h1>Asistentes</h1>
+    <div class="toolbar" style="margin:0">
+      <a class="btn ghost" href="/scan.html" style="text-decoration:none;color:var(--gold)">Abrir escáner</a>
+      <button class="btn ghost" id="toggleOpen" type="button" style="color:var(--paper)"></button>
+      <button class="btn ghost" id="csv" type="button" style="color:var(--paper)">Descargar CSV</button>
+      <button class="btn ghost" id="logout" type="button" style="color:var(--paper)">Salir</button>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="toolbar"><input id="search" type="text" placeholder="Buscar por nombre, teléfono o código" aria-label="Buscar"></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Titular</th><th>Boletos</th><th>Fecha</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden>Sin resultados.</div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'posada26_admin';
+let token = sessionStorage.getItem(KEY), data = [], stats = {};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = iso => new Date(iso).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  if (r.status === 401) { logout(); throw new Error('Sesión expirada'); }
+  return r;
+}
+function logout() { sessionStorage.removeItem(KEY); token = null; $('appView').hidden = true; $('loginView').hidden = false; }
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('loginErr').hidden = true;
+  const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pw').value }) });
+  const d = await r.json();
+  if (!r.ok) { $('loginErr').textContent = d.error; $('loginErr').hidden = false; return; }
+  token = d.token; sessionStorage.setItem(KEY, token); $('pw').value = ''; start();
+});
+$('logout').onclick = logout;
+
+async function load() {
+  const [s, r] = await Promise.all([api('/api/admin/stats').then(r => r.json()), api('/api/admin/registrations').then(r => r.json())]);
+  stats = s; data = r; render();
+}
+function render() {
+  const cap = stats.capacity > 0 ? ' / ' + stats.capacity : '';
+  $('stats').innerHTML =
+    '<div class="stat"><b>' + stats.registrations + '</b>Registros</div>' +
+    '<div class="stat"><b>' + stats.tickets + cap + '</b>Boletos</div>' +
+    '<div class="stat"><b>' + stats.checked_in + '</b>Ya ingresaron</div>' +
+    '<div class="stat"><b>' + (stats.tickets - stats.checked_in) + '</b>Faltan por llegar</div>';
+  $('toggleOpen').textContent = stats.open ? 'Cerrar registro' : 'Abrir registro';
+  const term = $('search').value.trim().toLowerCase();
+  const list = data.filter(r => !term || [r.name, r.phone, r.email || '', r.address || '', ...r.tickets.flatMap(t => [t.holder_name, t.code, t.phone || '', t.address || ''])].join(' ').toLowerCase().includes(term));
+  $('empty').hidden = list.length > 0;
+  $('rows').innerHTML = list.map(r => '<tr><td><b>' + esc(r.name) + '</b><br>' + esc(r.phone) + (r.email ? '<br><span class="hint">' + esc(r.email) + '</span>' : '') + '<br><span class="addr">' + esc(r.address) + '</span></td><td>' +
+    r.tickets.map(t => '<div style="margin-bottom:8px"><div class="tk">' + esc(t.holder_name) + (t.is_main ? '' : ' <span class="hint">(acompañante)</span>') +
+      (t.checked_in_at ? ' <span class="pill in">Ingresó ' + esc(fmt(t.checked_in_at)) + '</span> <button class="linkbtn" data-undo="' + t.id + '">Deshacer</button>' : ' <span class="pill out">Pendiente</span>') + '</div>' +
+      (t.is_main ? '' : '<span class="addr">' + esc(t.phone) + (t.email ? ' · ' + esc(t.email) : '') + ' · ' + esc(t.address) + '</span>') + '</div>').join('') +
+    '</td><td>' + esc(fmt(r.created_at)) + '</td><td><button class="linkbtn" data-del="' + r.id + '">Eliminar</button></td></tr>').join('');
+}
+$('search').addEventListener('input', render);
+$('rows').addEventListener('click', async e => {
+  const u = e.target.dataset.undo, d = e.target.dataset.del;
+  if (u && confirm('¿Quitar el ingreso de este boleto? Podrá escanearse otra vez.')) { await api('/api/admin/tickets/' + u + '/undo', { method: 'POST' }); load(); }
+  if (d && confirm('¿Eliminar este registro y todos sus boletos? No se puede deshacer.')) { await api('/api/admin/registrations/' + d, { method: 'DELETE' }); load(); }
+});
+$('toggleOpen').onclick = async () => { await api('/api/admin/open', { method: 'POST', body: JSON.stringify({ open: !stats.open }) }); load(); };
+$('csv').onclick = async () => {
+  const r = await api('/api/admin/export.csv'); const b = await r.blob();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'asistentes-posada-2026.csv'; a.click();
+};
+function start() { $('loginView').hidden = true; $('appView').hidden = false; load(); setInterval(() => token && load().catch(() => {}), 15000); }
+if (token) start();
+</script>
+</body>
+</html>

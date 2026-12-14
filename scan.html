@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Escáner · Posada 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap" id="loginView">
+  <header class="hero"><h1>Escáner de entrada</h1><p>Inicia sesión como organizador.</p></header>
+  <form id="loginForm" class="card">
+    <label for="pw">Contraseña</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <div id="loginErr" class="error" role="alert" hidden></div>
+    <button class="btn" type="submit">Entrar</button>
+  </form>
+</main>
+
+<main class="scan-wrap" id="appView" hidden>
+  <div class="counter"><span>Ingresaron</span><b id="count">0 / 0</b></div>
+  <div id="reader"></div>
+  <div id="camErr" class="error" hidden></div>
+  <form class="manual" id="manual">
+    <label class="sr" for="manualCode">Código manual</label>
+    <input id="manualCode" type="text" placeholder="Código del boleto (P26-…)" autocomplete="off">
+    <button class="btn small" type="submit">Validar</button>
+  </form>
+  <p style="text-align:center;margin-top:18px"><a href="/admin.html">Ir a administración</a></p>
+</main>
+
+<div class="overlay" id="overlay" role="alertdialog" aria-live="assertive">
+  <div class="big" id="oTitle"></div>
+  <div class="name" id="oName"></div>
+  <div class="sub" id="oSub"></div>
+  <button id="oNext" type="button">Siguiente</button>
+</div>
+
+<script src="/vendor/html5-qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'posada26_admin';
+let token = sessionStorage.getItem(KEY), scanner = null, busy = false, dismissTimer = null;
+
+const fmt = iso => new Date(iso).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('loginErr').hidden = true;
+  const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pw').value }) });
+  const d = await r.json();
+  if (!r.ok) { $('loginErr').textContent = d.error; $('loginErr').hidden = false; return; }
+  token = d.token; sessionStorage.setItem(KEY, token); start();
+});
+
+function beep(freq, ms, count = 1) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < count; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = freq; o.connect(g); g.connect(ctx.destination);
+      const t = ctx.currentTime + i * (ms + 80) / 1000;
+      g.gain.setValueAtTime(0.25, t); o.start(t); o.stop(t + ms / 1000);
+    }
+  } catch (_) {}
+}
+
+function show(status, name, sub) {
+  const titles = { accepted: 'ACEPTADO', already_used: 'YA INGRESÓ', invalid: 'NO VÁLIDO' };
+  const o = $('overlay'); o.className = 'overlay show ' + status;
+  $('oTitle').textContent = titles[status]; $('oName').textContent = name || ''; $('oSub').textContent = sub || '';
+  if (status === 'accepted') { beep(880, 140); navigator.vibrate?.(80); }
+  else if (status === 'already_used') { beep(330, 200, 2); navigator.vibrate?.([120, 80, 120]); }
+  else { beep(180, 450); navigator.vibrate?.(400); }
+  clearTimeout(dismissTimer);
+  dismissTimer = setTimeout(dismiss, status === 'accepted' ? 1800 : 4000);
+}
+function dismiss() { clearTimeout(dismissTimer); $('overlay').className = 'overlay'; setTimeout(() => { busy = false; }, 300); }
+$('oNext').onclick = dismiss;
+
+async function validate(raw) {
+  if (busy) return; busy = true;
+  const code = String(raw).trim();
+  try {
+    const r = await fetch('/api/admin/scan', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ code }) });
+    if (r.status === 401) { sessionStorage.removeItem(KEY); location.reload(); return; }
+    const d = await r.json();
+    if (typeof d.checked_in === 'number') $('count').textContent = d.checked_in + ' / ' + d.tickets;
+    if (d.status === 'accepted') show('accepted', d.name, (d.is_main ? 'Titular' : 'Acompañante de ' + d.owner));
+    else if (d.status === 'already_used') show('already_used', d.name, 'Ya había ingresado el ' + fmt(d.checked_in_at));
+    else show('invalid', '', 'Este código no está registrado.');
+  } catch (_) {
+    show('invalid', 'Sin conexión', 'No se pudo validar. Revisa tu internet e intenta de nuevo.');
+  }
+}
+$('manual').addEventListener('submit', e => { e.preventDefault(); const v = $('manualCode').value; $('manualCode').value = ''; if (v.trim()) validate(v); });
+
+async function start() {
+  $('loginView').hidden = true; $('appView').hidden = false;
+  fetch('/api/admin/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.ok ? r.json() : null).then(s => { if (s) $('count').textContent = s.checked_in + ' / ' + s.tickets; });
+  try {
+    scanner = new Html5Qrcode('reader');
+    await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.8); return { width: s, height: s }; } }, txt => validate(txt), () => {});
+  } catch (err) {
+    $('camErr').textContent = 'No se pudo abrir la cámara. Permite el acceso a la cámara y usa una dirección https. Mientras tanto puedes escribir el código a mano.';
+    $('camErr').hidden = false;
+  }
+}
+if (token) start();
+</script>
+</body>
+</html>

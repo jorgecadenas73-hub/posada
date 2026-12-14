@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Mis boletos · Posada Navideña 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="hero">
+    <h1>Tus boletos están listos</h1>
+    <p>Presenta el código QR de cada persona en la entrada. Cada código solo funciona una vez.</p>
+    <p>Guarda esta página en tus favoritos o descarga cada boleto como imagen.</p>
+  </header>
+  <div id="error" class="error" hidden></div>
+  <div id="list"></div>
+</main>
+<script>
+const key = new URLSearchParams(location.search).get('k');
+const list = document.getElementById('list');
+let EVENT = {};
+
+function wrapText(ctx, text, x, y, maxW, lh) {
+  const words = text.split(' '); let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, y); line = w; y += lh; }
+    else line = test;
+  }
+  ctx.fillText(line, x, y); return y;
+}
+
+async function downloadTicket(t, imgEl) {
+  const c = document.createElement('canvas'); c.width = 800; c.height = 1180;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fbfaf6'; g.fillRect(0, 0, 800, 1180);
+  g.fillStyle = '#c1272d'; g.fillRect(0, 0, 800, 16);
+  g.textAlign = 'center';
+  g.fillStyle = '#c1272d'; g.font = '60px "Young Serif", Georgia, serif';
+  wrapText(g, EVENT.name || 'Posada Navideña 2026', 400, 110, 700, 66);
+  g.fillStyle = '#5e6a63'; g.font = '30px Figtree, system-ui, sans-serif';
+  if (EVENT.date) g.fillText(EVENT.date, 400, 210);
+  if (EVENT.place) g.fillText(EVENT.place, 400, 252);
+  g.strokeStyle = '#c9d1cc'; g.lineWidth = 3; g.setLineDash([14, 10]);
+  g.beginPath(); g.moveTo(40, 300); g.lineTo(760, 300); g.stroke(); g.setLineDash([]);
+  g.drawImage(imgEl, 150, 340, 500, 500);
+  g.fillStyle = '#1b1f1c'; g.font = '48px "Young Serif", Georgia, serif';
+  wrapText(g, t.holder_name, 400, 920, 700, 56);
+  g.fillStyle = '#5e6a63'; g.font = '30px Figtree, system-ui, sans-serif';
+  g.fillText(t.is_main ? 'Titular' : 'Acompañante', 400, 1020);
+  g.font = '28px ui-monospace, Menlo, Consolas, monospace';
+  g.fillText(t.code, 400, 1080);
+  const a = document.createElement('a');
+  a.download = 'boleto-' + t.code + '.png'; a.href = c.toDataURL('image/png'); a.click();
+}
+
+fetch('/api/ticket/' + encodeURIComponent(key || '')).then(async r => {
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error);
+  EVENT = d.event;
+  d.tickets.forEach(t => {
+    const el = document.createElement('article'); el.className = 'ticket';
+    const ev = document.createElement('div'); ev.className = 'ev'; ev.textContent = d.event.name;
+    const meta = document.createElement('div'); meta.className = 'meta';
+    meta.textContent = [d.event.date, d.event.place].filter(Boolean).join(' · ');
+    const cut = document.createElement('div'); cut.className = 'cut';
+    const img = document.createElement('img'); img.alt = 'Código QR de ' + t.holder_name; img.src = '/api/qr/' + t.code + '.png';
+    const who = document.createElement('div'); who.className = 'who'; who.textContent = t.holder_name;
+    const role = document.createElement('span'); role.className = 'role' + (t.is_main ? '' : ' guest'); role.textContent = t.is_main ? 'Titular' : 'Acompañante';
+    const code = document.createElement('div'); code.className = 'code'; code.textContent = t.code;
+    const btn = document.createElement('button'); btn.className = 'btn'; btn.type = 'button'; btn.textContent = 'Descargar boleto';
+    btn.onclick = () => downloadTicket(t, img);
+    el.append(ev, meta, cut, img, who, role, code, btn);
+    list.append(el);
+  });
+}).catch(e => {
+  const err = document.getElementById('error'); err.textContent = e.message || 'No se pudo cargar el boleto.'; err.hidden = false;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Registro · Posada Navideña 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="hero">
+    <h1 id="evName">Posada Navideña 2026</h1>
+    <p><span class="when" id="evDate"></span><span id="evPlace"></span></p>
+    <p>Regístrate y recibe tu boleto con código QR. Puedes llevar 1 acompañante.</p>
+  </header>
+
+  <div id="closed" class="notice" hidden></div>
+
+  <form id="form" class="card" novalidate>
+    <h2 class="sect">Tus datos</h2>
+    <label for="name">Nombre completo</label>
+    <input id="name" type="text" autocomplete="name" maxlength="80" required>
+
+    <label for="address">Domicilio</label>
+    <input id="address" type="text" autocomplete="street-address" maxlength="200" placeholder="Calle, número, colonia" required>
+
+    <label for="phone">Teléfono celular <span class="hint">(10 dígitos)</span></label>
+    <input id="phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="14" required>
+
+    <label for="email">Correo electrónico <span class="hint">(opcional)</span></label>
+    <input id="email" type="email" autocomplete="email" maxlength="120">
+
+    <label id="countLabel">¿Llevarás un acompañante?</label>
+    <div class="choices two" role="radiogroup" aria-labelledby="countLabel">
+      <label class="choice"><input type="radio" name="count" value="0" checked><span>No, voy solo(a)</span></label>
+      <label class="choice"><input type="radio" name="count" value="1"><span>Sí, 1 acompañante</span></label>
+    </div>
+
+    <div id="guest" hidden>
+      <h2 class="sect">Datos de tu acompañante</h2>
+      <label for="gname">Nombre completo</label>
+      <input id="gname" type="text" autocomplete="off" maxlength="80">
+
+      <label for="gaddress">Domicilio</label>
+      <input id="gaddress" type="text" autocomplete="off" maxlength="200" placeholder="Calle, número, colonia">
+      <label class="same"><input type="checkbox" id="same"> Mismo domicilio que el mío</label>
+
+      <label for="gphone">Teléfono celular <span class="hint">(10 dígitos)</span></label>
+      <input id="gphone" type="tel" inputmode="numeric" autocomplete="off" maxlength="14">
+
+      <label for="gemail">Correo electrónico <span class="hint">(opcional)</span></label>
+      <input id="gemail" type="email" autocomplete="off" maxlength="120">
+    </div>
+
+    <div id="error" class="error" role="alert" hidden></div>
+    <button class="btn" id="submit" type="submit">Generar mis boletos</button>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+fetch('/api/config').then(r => r.json()).then(c => {
+  $('evName').textContent = c.event.name;
+  document.title = 'Registro · ' + c.event.name;
+  $('evDate').textContent = c.event.date;
+  $('evPlace').textContent = c.event.place ? (c.event.date ? ' · ' : '') + c.event.place : '';
+  if (!c.open) {
+    $('form').hidden = true;
+    $('closed').hidden = false;
+    $('closed').textContent = c.full ? 'Se llenaron todos los lugares. Gracias por tu interés.' : 'El registro está cerrado por el momento.';
+  }
+});
+
+// Si ya se registró en este dispositivo, ofrecer su boleto
+const saved = localStorage.getItem('posada26_key');
+if (saved) {
+  const n = document.createElement('div');
+  n.className = 'notice'; n.style.marginBottom = '16px';
+  n.innerHTML = 'Ya tienes un registro en este dispositivo. <a href="/boleto.html?k=' + encodeURIComponent(saved) + '">Ver mis boletos</a>';
+  document.querySelector('.hero').after(n);
+}
+
+function toggleGuest() {
+  $('guest').hidden = document.querySelector('input[name=count]:checked').value !== '1';
+}
+document.querySelectorAll('input[name=count]').forEach(r => r.addEventListener('change', toggleGuest));
+function syncAddress() {
+  const same = $('same').checked;
+  $('gaddress').disabled = same;
+  if (same) $('gaddress').value = $('address').value;
+}
+$('same').addEventListener('change', syncAddress);
+$('address').addEventListener('input', () => { if ($('same').checked) syncAddress(); });
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = $('error'); err.hidden = true;
+  const body = { name: $('name').value, address: $('address').value, phone: $('phone').value, email: $('email').value };
+  if (!$('guest').hidden) {
+    body.guest = { name: $('gname').value, address: $('gaddress').value, phone: $('gphone').value, email: $('gemail').value };
+  }
+  $('submit').disabled = true;
+  try {
+    const r = await fetch('/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'No se pudo completar el registro.');
+    localStorage.setItem('posada26_key', d.viewKey);
+    location.href = '/boleto.html?k=' + encodeURIComponent(d.viewKey);
+  } catch (ex) {
+    err.textContent = ex.message; err.hidden = false; $('submit').disabled = false;
+    err.scrollIntoView({ block: 'center' });
+  }
+});
+</script>
+</body>
+</html>
